@@ -1,12 +1,14 @@
-import { createDicomJSONApi } from './index';
-
 /**
- * Extensão Clinux do data source dicomjson, sem alterar o código do OHIF.
+ * Extensão Clinux do data source dicomjson, carregada em tempo de execução
+ * (window.config.extensions em config/clinux.js). Não altera o código do OHIF:
+ * pega o dicomjson original pelo extensionManager e envolve dois métodos.
  *
  * Só o estudo primário entra no retrieve inicial (viewport/thumbs).
  * Os demais ficam no _store e aparecem no histórico via PatientID;
  * o clique no painel chama retrieve.series.metadata.
  */
+const DICOMJSON_ORIGINAL = '@ohif/extension-default.dataSourcesModule.dicomjson';
+
 export function resolvePrimaryStudyUIDs(allUIDs, query) {
   if (!allUIDs?.length) {
     return allUIDs;
@@ -38,8 +40,12 @@ export function resolvePrimaryStudyUIDs(allUIDs, query) {
   return matched.length ? matched : [allUIDs[0]];
 }
 
-export function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager) {
-  const api = createDicomJSONApi(dicomJsonConfig, servicesManager);
+function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager, extensionManager) {
+  const original = extensionManager.getModuleEntry(DICOMJSON_ORIGINAL);
+  if (!original) {
+    throw new Error(`Data source original não encontrado: ${DICOMJSON_ORIGINAL}`);
+  }
+  const api = original.createDataSource(dicomJsonConfig, servicesManager, extensionManager);
   const getStudyInstanceUIDs = api.getStudyInstanceUIDs;
   const retrieveSeriesMetadata = api.retrieve.series.metadata;
 
@@ -56,3 +62,10 @@ export function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager) {
     },
   };
 }
+
+export default {
+  id: 'clinux-dicomjson',
+  getDataSourcesModule: () => [
+    { name: 'clinuxdicomjson', type: 'jsonApi', createDataSource: createClinuxDicomJSONApi },
+  ],
+};

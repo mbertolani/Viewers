@@ -3,7 +3,7 @@
 // TODO: Use existing DICOMWeb configuration (previously, appConfig, to configure instance)
 
 import { createDicomWebApi } from './DicomWebDataSource/index';
-import { createClinuxDicomJSONApi } from './DicomJSONDataSource/clinux';
+import { createDicomJSONApi } from './DicomJSONDataSource/index';
 import { createDicomLocalApi } from './DicomLocalDataSource/index';
 import { createDicomWebProxyApi } from './DicomWebProxyDataSource/index';
 import { createMergeDataSourceApi } from './MergeDataSource/index';
@@ -26,7 +26,7 @@ function getDataSourcesModule() {
     {
       name: 'dicomjson',
       type: 'jsonApi',
-      createDataSource: createClinuxDicomJSONApi,
+      createDataSource: createDicomJSONApi,
     },
     {
       name: 'dicomlocal',
