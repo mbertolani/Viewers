@@ -40,6 +40,8 @@ window.config = {
 
   // Clinux: abre só por /viewer/dicomjson?url=; a worklist do dicomjson exige url
   showStudyList: false,
+  // Clinux: sem o aviso "for investigational use only" (Confirm and hide)
+  investigationalUseDialog: { option: 'never' },
   // some windows systems have issues with more than 3 web workers
   maxNumberOfWebWorkers: 3,
   // below flag is for performance reasons, but it might not work for all servers
