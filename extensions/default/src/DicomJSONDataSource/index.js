@@ -60,45 +60,6 @@ const findStudies = (key, value) => {
   return studies;
 };
 
-/**
- * Só o estudo primário entra no retrieve inicial (viewport/thumbs).
- * Os demais ficam no _store e aparecem no histórico via PatientID;
- * o clique no painel chama retrieve.series.metadata.
- */
-function resolvePrimaryStudyUIDs(allUIDs, query) {
-  if (!allUIDs?.length) {
-    return [];
-  }
-
-  const requested = [];
-  if (query?.getAll) {
-    query.getAll('StudyInstanceUIDs').forEach(uid => {
-      if (uid) {
-        requested.push(uid);
-      }
-    });
-  }
-  const single = query?.get?.('StudyInstanceUID');
-  if (single) {
-    requested.push(single);
-  }
-  const csv = query?.get?.('StudyInstanceUIDs');
-  if (csv && requested.length === 0) {
-    csv.split(',').forEach(part => {
-      const uid = part.trim();
-      if (uid) {
-        requested.push(uid);
-      }
-    });
-  }
-
-  const matched = requested.filter(uid => allUIDs.includes(uid));
-  if (matched.length) {
-    return matched;
-  }
-  return [allUIDs[0]];
-}
-
 function createDicomJSONApi(dicomJsonConfig, servicesManager) {
   const { userAuthenticationService } = servicesManager.services;
   const implementation = {
@@ -112,12 +73,13 @@ function createDicomJSONApi(dicomJsonConfig, servicesManager) {
       });
       let metaData = getMetaDataByURL(evaluatedUrl.normalizedUrl);
 
-      // Cache hit: manifesto completo já no _store; devolve só o primário para o route init.
+      // if we have already cached the data from this specific url
+      // We are only handling one StudyInstanceUID to run; however,
+      // all studies for patientID will be put in the correct tab
       if (metaData) {
-        const allUIDs = metaData.studies.map(aStudy => aStudy.StudyInstanceUID);
-        const primaryUIDs = resolvePrimaryStudyUIDs(allUIDs, query);
-        _store.studyInstanceUIDMap.set(evaluatedUrl.normalizedUrl, primaryUIDs);
-        return primaryUIDs;
+        return metaData.studies.map(aStudy => {
+          return aStudy.StudyInstanceUID;
+        });
       }
 
       const data = await fetchConfigJson(evaluatedUrl);
@@ -134,29 +96,27 @@ function createDicomJSONApi(dicomJsonConfig, servicesManager) {
             const { metadata: naturalizedDicom } = instance;
             const imageId = getImageId({ instance, config: dicomJsonConfig });
 
-            const { query: instanceQuery } = qs.parseUrl(instance.url);
+            const { query } = qs.parseUrl(instance.url);
 
             // Add imageId specific mapping to this data as the URL isn't necessarily WADO-URI.
             metadataProvider.addImageIdToUIDs(imageId, {
               StudyInstanceUID,
               SeriesInstanceUID,
               SOPInstanceUID: naturalizedDicom.SOPInstanceUID,
-              frameNumber: instanceQuery.frame ? parseInt(instanceQuery.frame) : undefined,
+              frameNumber: query.frame ? parseInt(query.frame) : undefined,
             });
           });
         });
       });
 
-      const allUIDs = data.studies.map(study => study.StudyInstanceUID);
-      const primaryUIDs = resolvePrimaryStudyUIDs(allUIDs, query);
-
       _store.urls.push({
         url: evaluatedUrl.normalizedUrl,
         studies: [...data.studies],
       });
-      // Primário só: defaultRouteInit não faz retrieve de todo o histórico na abertura.
-      _store.studyInstanceUIDMap.set(evaluatedUrl.normalizedUrl, primaryUIDs);
-      return primaryUIDs;
+      _store.studyInstanceUIDMap.set(
+        evaluatedUrl.normalizedUrl,
+        data.studies.map(study => study.StudyInstanceUID)
+      );
     },
     query: {
       studies: {
@@ -223,9 +183,6 @@ function createDicomJSONApi(dicomJsonConfig, servicesManager) {
           }
 
           const study = findStudies('StudyInstanceUID', StudyInstanceUID)[0];
-          if (!study) {
-            throw new Error(`No study in dicomjson store for ${StudyInstanceUID}`);
-          }
           let series;
 
           if (customSort) {
@@ -240,8 +197,7 @@ function createDicomJSONApi(dicomJsonConfig, servicesManager) {
             'seriesInstanceUID',
             'seriesInstanceUIDs',
           ];
-          // Clique no histórico chama metadata sem filters (só StudyInstanceUID).
-          const seriesFilter = filters && seriesKeys.find(key => filters[key]);
+          const seriesFilter = seriesKeys.find(key => filters[key]);
           if (seriesFilter) {
             const seriesUIDs = filters[seriesFilter];
             series = series.filter(s => seriesUIDs.includes(s.SeriesInstanceUID));
