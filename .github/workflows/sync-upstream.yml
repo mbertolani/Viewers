@@ -1,0 +1,40 @@
+# Mantém o fork alinhado com OHIF/Viewers.
+# Toda segunda 06:00 UTC e sob demanda (Actions → Sync upstream OHIF → Run).
+# Em conflito (patches Clinux), o job falha — resolver no Mac com rebase.
+name: Sync upstream OHIF
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch OHIF upstream
+        run: |
+          git remote add upstream https://github.com/OHIF/Viewers.git || true
+          git fetch upstream master
+
+      - name: Merge upstream/master
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout master
+          if git merge --no-edit upstream/master; then
+            git push origin master
+          else
+            echo "::error::Conflito ao mesclar OHIF/Viewers. Resolva no Mac: git fetch upstream && git rebase upstream/master && git push origin master"
+            git merge --abort || true
+            exit 1
+          fi
