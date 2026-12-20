@@ -1,3 +1,5 @@
+import ClinuxAboutModal from './ClinuxAboutModal';
+
 /** HHMMSS(.ffffff) do DICOM -> HH:mm:ss, usado se o overlay não fornecer formatTime. */
 function formatDicomTime(time: string): string {
   const digits = String(time).split('.')[0];
@@ -17,6 +19,9 @@ type ToolbarButton = { id: string; props?: Record<string, unknown> };
  * Valem para desktop e mobile.
  */
 const clinux = {
+  // "Quem somos": logo Genesis, DicomVix Viewer e a versão do OHIF em que se baseia.
+  'ohif.aboutModal': { $set: ClinuxAboutModal },
+
   // Data do estudo no overlay passa a mostrar também a hora.
   'viewportOverlay.topLeft': {
     $apply: (items: OverlayItem[] = []) =>

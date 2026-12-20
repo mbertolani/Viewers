@@ -1,7 +1,23 @@
+// O componente Sobre só usa o AboutModal; não compila o @ohif/ui-next inteiro no teste.
+jest.mock('@ohif/ui-next', () => ({ AboutModal: () => null }));
+
 import getCustomizationModule from '../getCustomizationModule';
 import getHangingProtocolModule from '../getHangingProtocolModule';
+import ClinuxAboutModal, { splitVersion } from '../ClinuxAboutModal';
 
 const clinux = getCustomizationModule().find(entry => entry.name === 'clinux').value;
+
+describe('Quem somos (modal Sobre)', () => {
+  it('substitui o ohif.aboutModal pelo da Clinux/Genesis', () => {
+    expect(clinux['ohif.aboutModal']).toEqual({ $set: ClinuxAboutModal });
+  });
+
+  it('separa a versão do OHIF em principal e beta', () => {
+    expect(splitVersion('3.14.0')).toEqual(['3.14.0', '']);
+    expect(splitVersion('3.12.0-beta.24\n')).toEqual(['3.12.0', 'beta.24']);
+    expect(splitVersion(undefined)).toEqual(['', '']);
+  });
+});
 
 describe('customização clinux', () => {
   const formatters = { formatDate: (d: string) => `D(${d})` };
