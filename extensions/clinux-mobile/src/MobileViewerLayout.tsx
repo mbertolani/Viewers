@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { InvestigationalUseDialog, Icons } from '@ohif/ui-next';
 import { HangingProtocolService, utils } from '@ohif/core';
 
@@ -11,6 +11,12 @@ const TOOL_BUTTONS = [
 ];
 
 const INITIAL_TOOL = 'StackScroll';
+
+// Toque que abre a série: curto e quase parado (arrastar é rolar a lista).
+const TAP_MAX_MOVE_PX = 10;
+const TAP_MAX_MS = 600;
+// Depois de abrir pelo toque, ignora o clique que o navegador ainda possa gerar.
+const CLICK_AFTER_TAP_MS = 800;
 
 /**
  * Nome do paciente do exame no viewport ativo (ou, antes de o viewport ter
@@ -116,20 +122,23 @@ function MobileViewerLayout({
     return () => unsubscribe();
   }, [panelService]);
 
+  // Início do toque atual e momento da última série aberta por toque.
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const lastTapOpenRef = useRef(0);
+
   /**
    * Toque simples na thumbnail abre a série (no desktop é duplo clique). Usa os
    * mesmos callbacks configurados para o duplo clique do study browser, então
    * respeita qualquer customização (ex.: aviso de medidas não salvas).
    */
-  const onThumbnailAreaClick = async (event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
+  const openThumbnailAt = async (target: HTMLElement) => {
     const thumbnail = target.closest<HTMLElement>('[id^="thumbnail-"]');
     if (!thumbnail) {
-      return;
+      return false;
     }
     const innerControl = target.closest('button, [role="menuitem"]');
     if (innerControl && innerControl !== thumbnail && thumbnail.contains(innerControl)) {
-      return; // menu da thumbnail, não abrir a série
+      return false; // menu da thumbnail, não abrir a série
     }
 
     const displaySetInstanceUID = thumbnail.id.slice('thumbnail-'.length);
@@ -147,6 +156,46 @@ function MobileViewerLayout({
         appConfig,
       })(displaySetInstanceUID);
     }
+    return true;
+  };
+
+  /**
+   * No celular a thumbnail é arrastável (react-dnd) e trata o toque por conta
+   * própria, e o navegador pode não gerar o "click" depois do toque. Por isso o
+   * toque é tratado aqui: curto e sem arrastar abre a série; arrastar rola a lista.
+   */
+  const onThumbnailAreaTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const onThumbnailAreaTouchEnd = async (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || event.touches.length > 0) {
+      return;
+    }
+    const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+    if (moved > TAP_MAX_MOVE_PX || Date.now() - start.time > TAP_MAX_MS) {
+      return;
+    }
+    lastTapOpenRef.current = Date.now();
+    const opened = await openThumbnailAt(event.target as HTMLElement);
+    if (!opened) {
+      lastTapOpenRef.current = 0;
+    }
+  };
+
+  const onThumbnailAreaClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - lastTapOpenRef.current < CLICK_AFTER_TAP_MS) {
+      return; // já aberta pelo toque
+    }
+    openThumbnailAt(event.target as HTMLElement);
   };
 
   const viewportComponents = viewports.map(viewportComponent => {
@@ -230,6 +279,8 @@ function MobileViewerLayout({
         <div
           className={`cm-thumbnails ${showThumbnails ? '' : 'cm-thumbnails-hidden'}`}
           onClick={onThumbnailAreaClick}
+          onTouchStart={onThumbnailAreaTouchStart}
+          onTouchEnd={onThumbnailAreaTouchEnd}
         >
           <LeftPanelContent />
         </div>

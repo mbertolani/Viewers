@@ -78,8 +78,15 @@ export default function getCommandsModule({ servicesManager }: withAppTypes) {
           return;
         }
         if (toolName === 'Zoom') {
-          // Com pinchToZoom (padrão) o Zoom só responde a 2+ dedos.
+          // Com pinchToZoom (padrão) o Zoom só responde a 2+ dedos. A ZoomTool escolhe
+          // o touchDragCallback (pinça ou arrasto) só no construtor, então mudar a
+          // configuração depois não basta: o arrasto com 1 dedo continuaria indo para
+          // a pinça e não faria nada. Liga o arrasto de toque ao mesmo callback do mouse.
           toolGroup.setToolConfiguration('Zoom', { pinchToZoom: false });
+          const zoomTool = toolGroup.getToolInstance('Zoom');
+          if (zoomTool?.mouseDragCallback) {
+            zoomTool.touchDragCallback = zoomTool.mouseDragCallback;
+          }
         }
         toolGroup.setToolActive(toolName, {
           bindings: [{ mouseButton: 1 }, { numTouchPoints: 1 }],
