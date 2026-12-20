@@ -3,11 +3,14 @@
  * (window.config.extensions em config/clinux.js). Não altera o código do OHIF:
  * pega o dicomjson original pelo extensionManager e envolve dois métodos.
  *
- * Só o estudo primário entra no retrieve inicial (viewport/thumbs).
- * Os demais ficam no _store e aparecem no histórico via PatientID;
+ * Só o estudo primário entra no retrieve inicial (viewport/thumbs): o pedido na URL
+ * (StudyInstanceUIDs) ou, sem ele, o estudo MAIS NOVO do JSON (StudyDate + StudyTime).
+ * Os demais ficam no _store e aparecem no histórico (todos os estudos do mesmo JSON);
  * o clique no painel chama retrieve.series.metadata.
  */
 const DICOMJSON_ORIGINAL = '@ohif/extension-default.dataSourcesModule.dicomjson';
+// mrn usado para agrupar no histórico os estudos de um JSON sem PatientID.
+const JSON_GROUP_MRN = '__clinux_json__';
 const CORNERSTONE_COMMON = '@ohif/extension-cornerstone.utilityModule.common';
 
 // Estudos primários (os que o usuário abriu); o histórico não é pré-carregado.
@@ -17,7 +20,38 @@ const queuedImageIds = new Set();
 // Estudos que já tiveram displaySets criados (distingue o aberto pelo histórico).
 const queuedStudies = new Set();
 
-export function resolvePrimaryStudyUIDs(allUIDs, query) {
+/**
+ * Chave ordenável de data/hora do estudo: YYYYMMDD + HHMMSS (hora completada com
+ * zeros, fração descartada). Sem data, '' — fica atrás de qualquer estudo datado.
+ */
+export function studyDateTimeKey({ StudyDate, StudyTime } = {}) {
+  const date = String(StudyDate || '').replace(/\D/g, '');
+  if (date.length !== 8) {
+    return '';
+  }
+  const time = String(StudyTime || '').split('.')[0].replace(/\D/g, '').slice(0, 6);
+  return date + time.padEnd(6, '0');
+}
+
+/** UID do estudo mais novo; em empate (ou sem datas), o primeiro do JSON. */
+export function newestStudyUID(allUIDs, dateKeys) {
+  let newest = allUIDs[0];
+  let newestKey = dateKeys?.get(newest) || '';
+  allUIDs.forEach(uid => {
+    const key = dateKeys?.get(uid) || '';
+    if (key > newestKey) {
+      newest = uid;
+      newestKey = key;
+    }
+  });
+  return newest;
+}
+
+/**
+ * Estudos a abrir: os pedidos na URL que existem no JSON; sem pedido válido,
+ * só o mais novo. `dateKeys`: Map StudyInstanceUID -> studyDateTimeKey().
+ */
+export function resolvePrimaryStudyUIDs(allUIDs, query, dateKeys) {
   if (!allUIDs?.length) {
     return allUIDs;
   }
@@ -45,7 +79,37 @@ export function resolvePrimaryStudyUIDs(allUIDs, query) {
   }
 
   const matched = requested.filter(uid => allUIDs.includes(uid));
-  return matched.length ? matched : [allUIDs[0]];
+  return matched.length ? matched : [newestStudyUID(allUIDs, dateKeys)];
+}
+
+/**
+ * Conta as imagens de cada estudo a partir do registro que o dicomjson original faz
+ * ao carregar o JSON (MetadataProvider.addImageIdToUIDs para cada instância).
+ * Usa o mapa interno `imageURIToUIDs` do @ohif/core (compartilhado com extensões em
+ * runtime como window['@ohif/core']); se ele não existir numa versão futura, devolve
+ * um mapa vazio e o painel volta a mostrar o que o OHIF mostraria.
+ */
+function countInstancesByStudy(studyUIDs) {
+  const counts = new Map();
+  try {
+    const core = window['@ohif/core'];
+    const provider = (core?.default ?? core)?.classes?.MetadataProvider;
+    const registry = provider?.imageURIToUIDs;
+    if (!(registry instanceof Map)) {
+      return counts;
+    }
+    // Uma entrada por instância: a chave é a URI da imagem sem o número do frame.
+    const wanted = new Set(studyUIDs);
+    registry.forEach(uids => {
+      const studyUID = uids?.StudyInstanceUID;
+      if (wanted.has(studyUID)) {
+        counts.set(studyUID, (counts.get(studyUID) || 0) + 1);
+      }
+    });
+  } catch (e) {
+    // sem contagem: mantém o comportamento original
+  }
+  return counts;
 }
 
 function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager, extensionManager) {
@@ -54,13 +118,82 @@ function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager, extensionMan
     throw new Error(`Data source original não encontrado: ${DICOMJSON_ORIGINAL}`);
   }
   const api = original.createDataSource(dicomJsonConfig, servicesManager, extensionManager);
+  const initialize = api.initialize;
   const getStudyInstanceUIDs = api.getStudyInstanceUIDs;
   const retrieveSeriesMetadata = api.retrieve.series.metadata;
+  const searchStudies = api.query.studies.search;
+  // StudyInstanceUID -> chave de data/hora, lida após carregar o JSON.
+  const dateKeys = new Map();
+  // Todos os estudos do JSON carregado (o primário e os que vão para o histórico).
+  let jsonStudyUIDs = [];
+  // StudyInstanceUID -> número de imagens (o JSON do Clinux não traz NumInstances).
+  let instanceCounts = new Map();
+
+  /**
+   * Histórico = todos os estudos do mesmo JSON. O painel busca os estudos anteriores
+   * por PatientID (mrn), mas o JSON do Clinux grava o campo do estudo como
+   * `PatientId` — o dicomjson do OHIF lê `PatientID`, recebe vazio e listaria só o
+   * estudo aberto. Como é o Clinux quem escolhe o que vai no JSON, quando o estudo
+   * não tem mrn ele recebe JSON_GROUP_MRN, e a busca por esse mrn devolve o JSON todo.
+   * Se um dia o JSON trouxer PatientID, vale o comportamento original do OHIF.
+   */
+  const search = async param => {
+    const [key, value] = Object.entries(param || {})[0] || [];
+    let studies;
+    if (key === 'patientId' && value === JSON_GROUP_MRN) {
+      const found = await Promise.all(
+        jsonStudyUIDs.map(uid => searchStudies({ studyInstanceUid: uid }))
+      );
+      studies = found.flat();
+    } else {
+      studies = (await searchStudies(param)) || [];
+    }
+    return studies
+      .map(study => ({
+        ...study,
+        mrn: study.mrn || JSON_GROUP_MRN,
+        // O JSON do Clinux não traz NumInstances: sem isso o painel mostra "NaN".
+        instances: study.instances ?? instanceCounts.get(study.studyInstanceUid),
+        NumInstances: study.NumInstances ?? instanceCounts.get(study.studyInstanceUid),
+      }))
+      .sort(
+        // Mais novo primeiro. O painel ordena só pela data (sem hora) e mantém a
+        // ordem recebida nos empates: assim, no mesmo dia, o mais recente vem antes.
+        (a, b) =>
+          studyDateTimeKey({ StudyDate: b.date, StudyTime: b.time }).localeCompare(
+            studyDateTimeKey({ StudyDate: a.date, StudyTime: a.time })
+          )
+      );
+  };
 
   return {
     ...api,
+    query: {
+      ...api.query,
+      studies: { ...api.query.studies, search },
+    },
+    // O OHIF aguarda initialize() antes de chamar getStudyInstanceUIDs(), então as
+    // datas já estão disponíveis na escolha do estudo a abrir.
+    initialize: async args => {
+      const result = await initialize(args);
+      const query = args?.query || new URLSearchParams(args?.url ? { url: args.url } : {});
+      const uids = getStudyInstanceUIDs({ ...args, query }) || [];
+      jsonStudyUIDs = [...uids];
+      instanceCounts = countInstancesByStudy(uids);
+      await Promise.all(
+        uids.map(async uid => {
+          try {
+            const [study] = await api.query.studies.search({ studyInstanceUid: uid });
+            dateKeys.set(uid, studyDateTimeKey({ StudyDate: study?.date, StudyTime: study?.time }));
+          } catch (e) {
+            dateKeys.set(uid, '');
+          }
+        })
+      );
+      return result;
+    },
     getStudyInstanceUIDs: args => {
-      const uids = resolvePrimaryStudyUIDs(getStudyInstanceUIDs(args), args?.query);
+      const uids = resolvePrimaryStudyUIDs(getStudyInstanceUIDs(args), args?.query, dateKeys);
       uids?.forEach(uid => primaryStudyUIDs.add(uid));
       return uids;
     },
@@ -76,16 +209,43 @@ function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager, extensionMan
 }
 
 /**
- * Pré-carga do exame selecionado: baixa todas as imagens de todas as séries dele.
- * Usa o pool 'prefetch' do Cornerstone (respeita maxNumRequests.prefetch) e o cache de imagens;
- * para se o cache encher, para não despejar o que já está lá.
+ * Pré-carga do exame selecionado: baixa todas as imagens de todas as séries dele,
+ * começando pela série aberta no viewport ativo e seguindo para as vizinhas
+ * (ordem "closest", a mesma do StudyPrefetcherService no projeto mobile antigo).
  *
- * Exame selecionado = o do viewport ativo (ou o recém-aberto pelo histórico). Ao trocar,
- * a "geração" muda: o que ainda estava na fila do exame anterior é descartado ao ser
- * chamado (sem esvaziar o pool, que também serve ao próprio OHIF) e o novo exame recomeça.
+ * Prioridades (no RequestPoolManager do Cornerstone, número menor sai antes):
+ *   1. pool 'interaction' — a imagem que o usuário está vendo/rolando;
+ *   2. stackContextPrefetch (pool 'prefetch', prioridade 0) — fatias em volta da
+ *      posição atual da série aberta, ligado pelo próprio OHIF em cada viewport;
+ *   3. esta pré-carga (pool 'prefetch', prioridade 10) — o resto do exame.
+ *
+ * A fila fica aqui, e só PREFETCH_IN_FLIGHT pedidos são entregues ao pool por vez.
+ * Assim, ao clicar noutra série, a fila ainda não enviada é reordenada e a série
+ * clicada passa na frente. Com tudo entregue ao pool de uma vez, isso não seria possível.
+ * Para quando o cache passa de 90%, para não despejar o que já está carregado.
+ *
+ * Pedidos entregues podem sumir do pool sem executar: o stackContextPrefetch remove
+ * os pedidos 'prefetch' das imagens da série aberta (filterRequests por
+ * additionalDetails.imageId) a cada série/imagem nova, e clearRequestStack esvazia
+ * tudo (saída do modo, cancelamento). Por isso: (1) os pedidos daqui usam a chave
+ * `clinuxImageId`, que esses filtros não reconhecem; (2) reconcile() devolve à fila
+ * qualquer pedido entregue que não começou e não está mais no pool. Sem isso o
+ * limite em voo ficava ocupado por pedidos perdidos e a pré-carga parava.
+ *
+ * Exame selecionado = o do viewport ativo (ou o recém-aberto pelo histórico). Ao
+ * trocar de exame a fila do anterior é descartada (os pedidos em voo terminam).
  */
+const PREFETCH_PRIORITY = 10;
+const PREFETCH_IN_FLIGHT = 12;
+const CACHE_FULL_RATIO = 0.9;
+const RECONCILE_INTERVAL_MS = 2000;
+
 let selectedStudyUID = null;
-let generation = 0;
+let activeDisplaySetUID = null;
+let pending = []; // [{ imageId, displaySetInstanceUID, studyUID }]
+// Entregues ao pool e ainda não concluídos: imageId -> { request, started }
+const delivered = new Map();
+let reconcileTimer = null;
 
 function getCornerstone(extensionManager) {
   const common = extensionManager.getModuleEntry(CORNERSTONE_COMMON);
@@ -93,13 +253,144 @@ function getCornerstone(extensionManager) {
   return cs?.imageLoadPoolManager && cs?.imageLoader && cs?.cache ? cs : null;
 }
 
-function enqueueStudyImages(displaySets, extensionManager) {
+function isCacheFull(cs) {
+  return cs.cache.getCacheSize() >= cs.cache.getMaxCacheSize() * CACHE_FULL_RATIO;
+}
+
+function isCached(cs, imageId) {
+  return !!(cs.cache.getImageLoadObject?.(imageId) || cs.cache.getImage?.(imageId));
+}
+
+/** Séries do exame selecionado, na ordem em que aparecem no painel. */
+function studyDisplaySets(servicesManager) {
+  return servicesManager.services.displaySetService
+    .getActiveDisplaySets()
+    .filter(ds => ds.StudyInstanceUID === selectedStudyUID);
+}
+
+/**
+ * Reordena a fila: série ativa primeiro, depois as vizinhas em distância
+ * crescente (para cima e para baixo). A ordem das imagens dentro da série é mantida.
+ */
+function reorderPending(servicesManager) {
+  const order = studyDisplaySets(servicesManager).map(ds => ds.displaySetInstanceUID);
+  const activeIndex = Math.max(0, order.indexOf(activeDisplaySetUID));
+  const distance = new Map(order.map((uid, index) => [uid, Math.abs(index - activeIndex)]));
+  const far = order.length;
+  pending = pending
+    .map((request, position) => ({ request, position }))
+    .sort(
+      (a, b) =>
+        (distance.get(a.request.displaySetInstanceUID) ?? far) -
+          (distance.get(b.request.displaySetInstanceUID) ?? far) || a.position - b.position
+    )
+    .map(({ request }) => request);
+}
+
+/** imageIds desta pré-carga que ainda estão na fila 'prefetch' do pool. */
+function queuedInPool(cs) {
+  const ids = new Set();
+  const byPriority = cs.imageLoadPoolManager.getRequestPool?.()?.prefetch || {};
+  Object.values(byPriority).forEach(requests =>
+    requests.forEach(({ additionalDetails }) => {
+      if (additionalDetails?.clinuxImageId) {
+        ids.add(additionalDetails.clinuxImageId);
+      }
+    })
+  );
+  return ids;
+}
+
+/**
+ * Pedidos entregues que não começaram e não estão mais no pool foram descartados
+ * pelo Cornerstone: libera a vaga e, se ainda são do exame selecionado, devolve à
+ * fila. (O pool tira o pedido e o executa na mesma volta síncrona, então "não
+ * começou e não está no pool" só acontece com pedido descartado.)
+ */
+function reconcile(cs) {
+  const lost = [];
+  let inPool = null;
+  delivered.forEach((entry, imageId) => {
+    if (entry.started) {
+      return;
+    }
+    inPool = inPool || queuedInPool(cs);
+    if (!inPool.has(imageId)) {
+      delivered.delete(imageId);
+      if (entry.request.studyUID === selectedStudyUID) {
+        lost.push(entry.request);
+      } else {
+        queuedImageIds.delete(imageId);
+      }
+    }
+  });
+  if (lost.length) {
+    pending = [...lost, ...pending];
+  }
+  return lost.length;
+}
+
+function scheduleReconcile(servicesManager, extensionManager) {
+  if (reconcileTimer || (!delivered.size && !pending.length)) {
+    return;
+  }
+  reconcileTimer = setInterval(() => {
+    if (!delivered.size && !pending.length) {
+      clearInterval(reconcileTimer);
+      reconcileTimer = null;
+      return;
+    }
+    pump(servicesManager, extensionManager);
+  }, RECONCILE_INTERVAL_MS);
+}
+
+/** Entrega ao pool do Cornerstone os próximos pedidos da fila, até o limite em voo. */
+function pump(servicesManager, extensionManager) {
   const cs = getCornerstone(extensionManager);
   if (!cs) {
     return;
   }
-  const myGeneration = generation;
+  if (reconcile(cs)) {
+    reorderPending(servicesManager);
+  }
+  while (delivered.size < PREFETCH_IN_FLIGHT && pending.length) {
+    if (isCacheFull(cs)) {
+      pending = []; // cache quase cheio: não despeja imagens já carregadas
+      return;
+    }
+    const request = pending.shift();
+    const { imageId } = request;
+    if (isCached(cs, imageId) || delivered.has(imageId)) {
+      continue;
+    }
+    const entry = { request, started: false };
+    delivered.set(imageId, entry);
+    cs.imageLoadPoolManager.addRequest(
+      async () => {
+        entry.started = true;
+        try {
+          await cs.imageLoader.loadAndCacheImage(imageId);
+        } catch (e) {
+          queuedImageIds.delete(imageId); // permite nova tentativa depois
+        } finally {
+          if (delivered.get(imageId) === entry) {
+            delivered.delete(imageId);
+          }
+          pump(servicesManager, extensionManager);
+        }
+      },
+      'prefetch',
+      // Não usar a chave `imageId`: o stackContextPrefetch e o cancelLoadImage
+      // descartam pedidos 'prefetch' por ela.
+      { clinuxImageId: imageId },
+      PREFETCH_PRIORITY
+    );
+  }
+  scheduleReconcile(servicesManager, extensionManager);
+}
 
+function enqueueStudyImages(displaySets, servicesManager, extensionManager) {
+  let added = false;
   displaySets.forEach(ds => {
     if (ds.StudyInstanceUID !== selectedStudyUID) {
       return;
@@ -110,27 +401,18 @@ function enqueueStudyImages(displaySets, extensionManager) {
         return;
       }
       queuedImageIds.add(imageId);
-      cs.imageLoadPoolManager.addRequest(
-        async () => {
-          if (myGeneration !== generation) {
-            queuedImageIds.delete(imageId); // exame trocado: descarta e permite voltar depois
-            return;
-          }
-          if (cs.cache.getCacheSize() >= cs.cache.getMaxCacheSize() * 0.9) {
-            return; // cache quase cheio: não despeja imagens já carregadas
-          }
-          try {
-            await cs.imageLoader.loadAndCacheImage(imageId);
-          } catch (e) {
-            queuedImageIds.delete(imageId); // permite nova tentativa
-          }
-        },
-        'prefetch',
-        { imageId },
-        10 // prioridade baixa: leitura/rolagem do usuário passa na frente
-      );
+      pending.push({
+        imageId,
+        displaySetInstanceUID: ds.displaySetInstanceUID,
+        studyUID: ds.StudyInstanceUID,
+      });
+      added = true;
     });
   });
+  if (added) {
+    reorderPending(servicesManager);
+    pump(servicesManager, extensionManager);
+  }
 }
 
 function selectStudy(studyUID, servicesManager, extensionManager) {
@@ -138,15 +420,21 @@ function selectStudy(studyUID, servicesManager, extensionManager) {
     return;
   }
   selectedStudyUID = studyUID;
-  generation += 1; // interrompe a sequência do exame anterior
-  enqueueStudyImages(servicesManager.services.displaySetService.getActiveDisplaySets(), extensionManager);
+  // Descarta a fila do exame anterior; o que não foi baixado pode voltar depois.
+  pending.forEach(({ imageId }) => queuedImageIds.delete(imageId));
+  pending = [];
+  enqueueStudyImages(
+    servicesManager.services.displaySetService.getActiveDisplaySets(),
+    servicesManager,
+    extensionManager
+  );
 }
 
-function studyOfActiveViewport(servicesManager) {
+function activeViewportDisplaySet(servicesManager) {
   const { viewportGridService, displaySetService } = servicesManager.services;
   const { activeViewportId, viewports } = viewportGridService.getState();
   const uid = viewports?.get(activeViewportId)?.displaySetInstanceUIDs?.[0];
-  return uid ? displaySetService.getDisplaySetByUID(uid)?.StudyInstanceUID : null;
+  return uid ? displaySetService.getDisplaySetByUID(uid) : null;
 }
 
 export default {
@@ -164,12 +452,27 @@ export default {
       } else if (first && !primaryStudyUIDs.has(first.StudyInstanceUID)) {
         selectStudy(first.StudyInstanceUID, servicesManager, extensionManager);
       }
-      enqueueStudyImages(added, extensionManager);
+      enqueueStudyImages(added, servicesManager, extensionManager);
     });
 
-    // Alternar entre exames pelo viewport ativo: reinicia a pré-carga no exame selecionado.
-    const onViewportChange = () =>
-      selectStudy(studyOfActiveViewport(servicesManager), servicesManager, extensionManager);
+    // Série/exame no viewport ativo mudou (clique na série, troca de viewport):
+    // outro exame reinicia a pré-carga; outra série do mesmo exame só reordena a fila.
+    const onViewportChange = () => {
+      const displaySet = activeViewportDisplaySet(servicesManager);
+      if (!displaySet) {
+        return;
+      }
+      if (displaySet.StudyInstanceUID !== selectedStudyUID) {
+        activeDisplaySetUID = displaySet.displaySetInstanceUID;
+        selectStudy(displaySet.StudyInstanceUID, servicesManager, extensionManager);
+        return;
+      }
+      if (displaySet.displaySetInstanceUID !== activeDisplaySetUID) {
+        activeDisplaySetUID = displaySet.displaySetInstanceUID;
+        reorderPending(servicesManager);
+        pump(servicesManager, extensionManager);
+      }
+    };
     viewportGridService.subscribe(viewportGridService.EVENTS.ACTIVE_VIEWPORT_ID_CHANGED, onViewportChange);
     viewportGridService.subscribe(viewportGridService.EVENTS.GRID_STATE_CHANGED, onViewportChange);
   },
