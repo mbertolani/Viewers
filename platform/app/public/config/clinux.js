@@ -10,10 +10,66 @@
 // customizations, can be exercised locally exactly as it runs on the demo.
 // The locked-down config/default.js is what a plain production build emits
 // instead.
+// Interface mobile (Genesis): `?mobile=1|true` força, `?mobile=0|false` desliga;
+// sem o parâmetro, detecta o aparelho. Mesma regra de
+// extensions/clinux-mobile/src/utils/isMobile.ts — mantenha as duas iguais.
+const clinuxIsMobile = (function () {
+  try {
+    const param = (new URLSearchParams(window.location.search).get('mobile') || '').toLowerCase();
+    if (param === '1' || param === 'true') {
+      return true;
+    }
+    if (param === '0' || param === 'false') {
+      return false;
+    }
+    const ua = (navigator.userAgent || navigator.vendor || '').toLowerCase();
+    const isTouch = 'ontouchstart' in window;
+    const isCoarse = !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const smallScreen = Math.min(window.innerWidth, window.innerHeight) <= 820;
+    const uaMobile = /android|iphone|ipad|ipod|windows phone|blackberry/.test(ua);
+    return uaMobile || isCoarse || (isTouch && smallScreen);
+  } catch (e) {
+    return false;
+  }
+})();
+
 window.config = {
   name: 'config/clinux.js',
   routerBasename: null,
-  // whiteLabeling: {},
+  whiteLabeling: {
+    createLogoComponentFn: function (React) {
+      return React.createElement(
+        'a',
+        {
+          target: '_self',
+          rel: 'noopener noreferrer',
+          className: 'flex items-center',
+          href: '/',
+        },
+        React.createElement('img', {
+          src: '/clinux/genesis.png',
+          alt: 'Genesis',
+          className: 'h-8 w-auto',
+        })
+      );
+    },
+  },
+  // No mobile, o modo "viewer" (longitudinal) usa o layout e o hanging protocol
+  // de @clinux/clinux-mobile. A URL /viewer/... continua a mesma.
+  modesConfiguration: clinuxIsMobile
+    ? {
+        '@ohif/mode-longitudinal': {
+          hangingProtocol: { $set: 'mobile' },
+          routes: {
+            0: {
+              layoutInstance: {
+                id: { $set: '@clinux/clinux-mobile.layoutTemplateModule.mobileViewerLayout' },
+              },
+            },
+          },
+        },
+      }
+    : {},
   // Clinux: data source dicomjson estendido, carregado em tempo de execução
   // (sem alterar o código do OHIF). Ver public/clinux/clinux-dicomjson.mjs.
   extensions: [
@@ -26,7 +82,11 @@ window.config = {
   customizationService: {
     // A `?customization=gpu/<preset>` URL module applies after this block, so it wins.
     bootstrap: { 'cornerstone.gpuSettingsPreset': 'medium' },
-    global: ['@ohif/extension-default.customizationModule.theme'],
+    global: [
+      '@ohif/extension-default.customizationModule.theme',
+      // Hora no overlay e botão Capture copiando a imagem (desktop e mobile).
+      '@clinux/clinux-mobile.customizationModule.clinux',
+    ],
   },
 
   // URL-driven customizations (?customization=). The `default` prefix (no
@@ -42,6 +102,8 @@ window.config = {
   showStudyList: false,
   // Clinux: sem o aviso "for investigational use only" (Confirm and hide)
   investigationalUseDialog: { option: 'never' },
+  // Clinux: nome/ID/sexo/nascimento do paciente já abertos no cabeçalho (desktop)
+  showPatientInfo: 'visible',
   // some windows systems have issues with more than 3 web workers
   maxNumberOfWebWorkers: 3,
   // below flag is for performance reasons, but it might not work for all servers

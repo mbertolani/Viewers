@@ -53,6 +53,9 @@
     },
     {
       "packageName": "@ohif/extension-ultrasound-pleura-bline"
+    },
+    {
+      "packageName": "@clinux/clinux-mobile"
     }
   ],
   "modes": [

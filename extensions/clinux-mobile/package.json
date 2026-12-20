@@ -1,0 +1,43 @@
+{
+  "name": "@clinux/clinux-mobile",
+  "version": "3.14.0",
+  "description": "Clinux/Genesis: interface mobile, correções de imagem e customizações",
+  "license": "MIT",
+  "keywords": [
+    "ohif-extension"
+  ],
+  "main": "dist/index.umd.js",
+  "module": "src/index.tsx",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist",
+    "src",
+    "public",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "dist/index.umd.js",
+    "module": "dist/index.umd.js"
+  },
+  "scripts": {
+    "dev": "cross-env NODE_ENV=development rspack build --config .rspack/rspack.prod.js --watch",
+    "build": "cross-env NODE_ENV=production rspack build --config .rspack/rspack.prod.js",
+    "build:package": "pnpm run build",
+    "test": "jest",
+    "test:unit:ci": "jest --ci --passWithNoTests"
+  },
+  "peerDependencies": {
+    "@cornerstonejs/core": "5.29.8",
+    "@ohif/core": "workspace:*",
+    "@ohif/ui-next": "workspace:*",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "cross-env": "7.0.3"
+  },
+  "private": true
+}

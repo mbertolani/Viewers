@@ -432,6 +432,28 @@ importers:
         specifier: 1.56.1
         version: 1.56.1
 
+  extensions/clinux-mobile:
+    dependencies:
+      '@cornerstonejs/core':
+        specifier: 5.29.8
+        version: 5.29.8(@cornerstonejs/metadata@5.29.8(@dcmjs-org/core@1.1.0)(@dcmjs-org/legacy@1.1.0))(@cornerstonejs/utils@5.29.8(loglevel@1.9.2))(autoprefixer@10.4.27(postcss@8.5.26))(wslink@2.5.0)
+      '@ohif/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@ohif/ui-next':
+        specifier: workspace:*
+        version: link:../../platform/ui-next
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: 19.2.7
+        version: 19.2.7(react@19.2.7)
+    devDependencies:
+      cross-env:
+        specifier: 7.0.3
+        version: 7.0.3
+
   extensions/cornerstone:
     dependencies:
       '@babel/runtime':
