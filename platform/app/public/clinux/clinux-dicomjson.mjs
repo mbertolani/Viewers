@@ -83,6 +83,208 @@ export function resolvePrimaryStudyUIDs(allUIDs, query, dateKeys) {
 }
 
 /**
+ * Progresso do download do JSON (DOM simples, fora do React): quadro centralizado
+ * com o logo, "Carregando exame… 42%", a barra e "2,3 de 5,4 MB". Ao terminar o
+ * download, mostra "Preparando exame…" enquanto o dicomjson processa as instâncias.
+ * Só aparece se o carregamento passar de SHOW_DELAY_MS (JSON já em cache não pisca).
+ */
+const PROGRESS_SHOW_DELAY_MS = 200;
+const PROGRESS_ID = 'clinux-json-progress';
+
+const formatMB = bytes =>
+  (bytes / (1024 * 1024)).toLocaleString('pt-BR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+
+function createJsonProgress() {
+  let root = null;
+  let bar = null;
+  let label = null;
+  let last = { loaded: 0, total: 0 };
+  let finished = false;
+
+  let detail = null;
+
+  const render = () => {
+    if (!root) {
+      return;
+    }
+    const { loaded, total } = last;
+    if (total > 0) {
+      const percent = Math.min(100, Math.round((loaded / total) * 100));
+      bar.style.width = `${percent}%`;
+      label.textContent = percent >= 100 ? 'Preparando exame…' : `Carregando exame… ${percent}%`;
+      detail.textContent = `${formatMB(Math.min(loaded, total))} de ${formatMB(total)} MB`;
+    } else {
+      // Sem Content-Length: não há porcentagem, só o volume já baixado.
+      bar.style.width = loaded ? '100%' : '0%';
+      label.textContent = 'Carregando exame…';
+      detail.textContent = loaded ? `${formatMB(loaded)} MB` : '';
+    }
+  };
+
+  const mount = () => {
+    if (finished || root) {
+      return;
+    }
+    document.getElementById(PROGRESS_ID)?.remove();
+    root = document.createElement('div');
+    root.id = PROGRESS_ID;
+    root.setAttribute('role', 'progressbar');
+    root.setAttribute('aria-label', 'Carregando exame');
+    // Quadro centralizado: durante o download o OHIF ainda não desenhou nada e a
+    // tela fica preta, então o progresso precisa estar no meio, bem visível.
+    Object.assign(root.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '10000',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      pointerEvents: 'none',
+      fontFamily: 'Inter, system-ui, sans-serif',
+    });
+    const card = document.createElement('div');
+    Object.assign(card.style, {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '12px',
+      width: 'min(320px, calc(100vw - 48px))',
+      padding: '24px',
+      borderRadius: '12px',
+      background: 'rgba(10, 16, 32, 0.92)',
+      boxShadow: '0 8px 32px rgba(0, 0, 0, 0.5)',
+      color: '#fff',
+    });
+    const logo = document.createElement('img');
+    logo.src = '/clinux/genesis.png';
+    logo.alt = 'Genesis';
+    Object.assign(logo.style, { height: '28px', width: 'auto' });
+    logo.onerror = () => logo.remove();
+    label = document.createElement('div');
+    Object.assign(label.style, { fontSize: '15px', fontWeight: '600' });
+    const track = document.createElement('div');
+    Object.assign(track.style, {
+      width: '100%',
+      height: '8px',
+      borderRadius: '4px',
+      overflow: 'hidden',
+      background: 'rgba(255, 255, 255, 0.15)',
+    });
+    bar = document.createElement('div');
+    Object.assign(bar.style, {
+      height: '100%',
+      width: '0%',
+      borderRadius: '4px',
+      background: 'hsl(var(--primary, 199 89% 48%))',
+      transition: 'width 150ms ease-out',
+    });
+    track.appendChild(bar);
+    detail = document.createElement('div');
+    Object.assign(detail.style, {
+      minHeight: '16px',
+      fontSize: '12px',
+      color: 'rgba(255, 255, 255, 0.7)',
+    });
+    card.append(logo, label, track, detail);
+    root.appendChild(card);
+    document.body.appendChild(root);
+    render();
+  };
+
+  const timer = setTimeout(mount, PROGRESS_SHOW_DELAY_MS);
+
+  return {
+    update(loaded, total) {
+      last = { loaded, total };
+      render();
+    },
+    done() {
+      finished = true;
+      clearTimeout(timer);
+      if (root) {
+        const node = root;
+        root = null;
+        node.style.transition = 'opacity 300ms ease';
+        node.style.opacity = '0';
+        setTimeout(() => node.remove(), 300);
+      }
+    },
+  };
+}
+
+const toHref = url => {
+  try {
+    return new URL(url, window.location.href).href;
+  } catch (e) {
+    return null;
+  }
+};
+
+/**
+ * Executa `run` (o initialize do dicomjson original) medindo o download do JSON.
+ * Enquanto `run` executa, o fetch global é envolvido: só a resposta do endereço do
+ * JSON tem o corpo trocado por um stream que conta os bytes (Content-Length dá o
+ * total); qualquer outro pedido passa direto. O fetch original volta no fim.
+ * Não há segundo download: o dicomjson lê o mesmo corpo, só que contado.
+ */
+async function withJsonProgress(jsonUrl, run) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return run();
+  }
+  const target = jsonUrl && toHref(jsonUrl);
+  if (!target || typeof window.fetch !== 'function' || typeof ReadableStream !== 'function') {
+    return run();
+  }
+
+  const progress = createJsonProgress();
+  const originalFetch = window.fetch;
+  const trackingFetch = async function (input, init) {
+    const response = await originalFetch.call(this, input, init);
+    const requestUrl = typeof input === 'string' ? input : input?.url || String(input);
+    if (toHref(requestUrl) !== target || !response.body) {
+      return response;
+    }
+    const total = Number(response.headers.get('Content-Length')) || 0;
+    let loaded = 0;
+    const reader = response.body.getReader();
+    const counted = new ReadableStream({
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) {
+          progress.update(total || loaded, total);
+          controller.close();
+          return;
+        }
+        loaded += value.byteLength;
+        progress.update(loaded, total);
+        controller.enqueue(value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    });
+    return new Response(counted, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+
+  window.fetch = trackingFetch;
+  try {
+    return await run();
+  } finally {
+    if (window.fetch === trackingFetch) {
+      window.fetch = originalFetch;
+    }
+    progress.done();
+  }
+}
+
+/**
  * Conta as imagens de cada estudo a partir do registro que o dicomjson original faz
  * ao carregar o JSON (MetadataProvider.addImageIdToUIDs para cada instância).
  * Usa o mapa interno `imageURIToUIDs` do @ohif/core (compartilhado com extensões em
@@ -175,7 +377,8 @@ function createClinuxDicomJSONApi(dicomJsonConfig, servicesManager, extensionMan
     // O OHIF aguarda initialize() antes de chamar getStudyInstanceUIDs(), então as
     // datas já estão disponíveis na escolha do estudo a abrir.
     initialize: async args => {
-      const result = await initialize(args);
+      const jsonUrl = args?.url || args?.query?.get?.('url');
+      const result = await withJsonProgress(jsonUrl, () => initialize(args));
       const query = args?.query || new URLSearchParams(args?.url ? { url: args.url } : {});
       const uids = getStudyInstanceUIDs({ ...args, query }) || [];
       jsonStudyUIDs = [...uids];
