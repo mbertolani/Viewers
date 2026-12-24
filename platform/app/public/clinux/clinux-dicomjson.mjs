@@ -56,27 +56,23 @@ export function resolvePrimaryStudyUIDs(allUIDs, query, dateKeys) {
     return allUIDs;
   }
 
+  // Aceita ?StudyInstanceUIDs=A&StudyInstanceUIDs=B, ?StudyInstanceUIDs=A,B e
+  // ?StudyInstanceUID=A. (getAll devolve "A,B" como um valor só: separa pela vírgula.)
+  const values = [
+    ...(query?.getAll ? query.getAll('StudyInstanceUIDs') : [query?.get?.('StudyInstanceUIDs')]),
+    query?.get?.('StudyInstanceUID'),
+  ];
   const requested = [];
-  if (query?.getAll) {
-    query.getAll('StudyInstanceUIDs').forEach(uid => {
-      if (uid) {
-        requested.push(uid);
-      }
-    });
-  }
-  const single = query?.get?.('StudyInstanceUID');
-  if (single) {
-    requested.push(single);
-  }
-  const csv = query?.get?.('StudyInstanceUIDs');
-  if (csv && requested.length === 0) {
-    csv.split(',').forEach(part => {
-      const uid = part.trim();
-      if (uid) {
-        requested.push(uid);
-      }
-    });
-  }
+  values.forEach(value =>
+    String(value || '')
+      .split(',')
+      .map(part => part.trim())
+      .forEach(uid => {
+        if (uid && !requested.includes(uid)) {
+          requested.push(uid);
+        }
+      })
+  );
 
   const matched = requested.filter(uid => allUIDs.includes(uid));
   return matched.length ? matched : [newestStudyUID(allUIDs, dateKeys)];
@@ -572,6 +568,13 @@ function pump(servicesManager, extensionManager) {
       async () => {
         entry.started = true;
         try {
+          if (isCacheFull(cs)) {
+            // Cache quase cheio entre a entrega e a execução: não baixa nem despeja
+            // o que já está carregado; a imagem pode voltar à fila depois.
+            pending = [];
+            queuedImageIds.delete(imageId);
+            return;
+          }
           await cs.imageLoader.loadAndCacheImage(imageId);
         } catch (e) {
           queuedImageIds.delete(imageId); // permite nova tentativa depois

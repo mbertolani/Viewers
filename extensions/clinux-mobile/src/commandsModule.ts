@@ -48,7 +48,7 @@ async function composeViewportPng(
     ctx.drawImage(baseImg, 0, 0);
     ctx.drawImage(svgImg, 0, 0, canvas.width, canvas.height);
     return await canvasToPngBlob(composed);
-  } catch {
+  } catch (e) {
     return imageBlob;
   } finally {
     URL.revokeObjectURL(svgUrl);
@@ -126,7 +126,7 @@ export default function getCommandsModule({ servicesManager }: withAppTypes) {
           message: 'A imagem foi copiada para a área de transferência.',
           type: 'success',
         });
-      } catch {
+      } catch (e) {
         uiNotificationService.show({
           title: 'Erro ao copiar imagem',
           message: 'O navegador não permitiu o acesso à área de transferência.',

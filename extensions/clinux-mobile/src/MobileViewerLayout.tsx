@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { InvestigationalUseDialog, Icons } from '@ohif/ui-next';
-import { HangingProtocolService, utils } from '@ohif/core';
+import { HangingProtocolService } from '@ohif/core';
+import { currentPatientName } from './utils/patientName';
+import {
+  CLICK_AFTER_TAP_MS,
+  isTap,
+  thumbnailUIDFromTarget,
+  type TouchPoint,
+} from './utils/thumbnailTap';
 
 const TOOL_BUTTONS = [
   { toolName: 'WindowLevel', icon: 'tool-window-level', title: 'Janela (W/L)' },
@@ -11,32 +18,6 @@ const TOOL_BUTTONS = [
 ];
 
 const INITIAL_TOOL = 'StackScroll';
-
-// Toque que abre a série: curto e quase parado (arrastar é rolar a lista).
-const TAP_MAX_MOVE_PX = 10;
-const TAP_MAX_MS = 600;
-// Depois de abrir pelo toque, ignora o clique que o navegador ainda possa gerar.
-const CLICK_AFTER_TAP_MS = 800;
-
-/**
- * Nome do paciente do exame no viewport ativo (ou, antes de o viewport ter
- * imagem, do primeiro exame carregado). Segue o exame exibido quando o usuário
- * abre outro estudo pelo histórico.
- */
-function currentPatientName(servicesManager): string {
-  const { displaySetService, viewportGridService } = servicesManager.services;
-  const { activeViewportId, viewports } = viewportGridService.getState();
-  const activeUID = viewports?.get(activeViewportId)?.displaySetInstanceUIDs?.[0];
-  const displaySet =
-    (activeUID && displaySetService.getDisplaySetByUID(activeUID)) ||
-    displaySetService.getActiveDisplaySets()[0];
-  const instance = displaySet?.instances?.[0] || displaySet?.instance;
-  if (!instance?.PatientName) {
-    return '';
-  }
-  // Nome DICOM com "^" sobrando no fim (ex.: "NOME SOBRENOME^") vira "NOME SOBRENOME,".
-  return String(utils.formatPN(instance.PatientName)).replace(/[\s,]+$/, '');
-}
 
 /**
  * Layout da interface mobile (marca Genesis): barra superior translúcida com logo
@@ -123,7 +104,7 @@ function MobileViewerLayout({
   }, [panelService]);
 
   // Início do toque atual e momento da última série aberta por toque.
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const touchStartRef = useRef<TouchPoint | null>(null);
   const lastTapOpenRef = useRef(0);
 
   /**
@@ -132,16 +113,10 @@ function MobileViewerLayout({
    * respeita qualquer customização (ex.: aviso de medidas não salvas).
    */
   const openThumbnailAt = async (target: HTMLElement) => {
-    const thumbnail = target.closest<HTMLElement>('[id^="thumbnail-"]');
-    if (!thumbnail) {
-      return false;
+    const displaySetInstanceUID = thumbnailUIDFromTarget(target);
+    if (!displaySetInstanceUID) {
+      return false; // fora de uma thumbnail, ou no menu dela
     }
-    const innerControl = target.closest('button, [role="menuitem"]');
-    if (innerControl && innerControl !== thumbnail && thumbnail.contains(innerControl)) {
-      return false; // menu da thumbnail, não abrir a série
-    }
-
-    const displaySetInstanceUID = thumbnail.id.slice('thumbnail-'.length);
     const { activeViewportId, isHangingProtocolLayout } = viewportGridService.getState();
     const customHandler = customizationService.getCustomization(
       'studyBrowser.thumbnailDoubleClickCallback'
@@ -180,9 +155,8 @@ function MobileViewerLayout({
     if (!start || !touch || event.touches.length > 0) {
       return;
     }
-    const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
-    if (moved > TAP_MAX_MOVE_PX || Date.now() - start.time > TAP_MAX_MS) {
-      return;
+    if (!isTap(start, { x: touch.clientX, y: touch.clientY, time: Date.now() })) {
+      return; // arrasto (rolagem da lista) ou toque longo
     }
     lastTapOpenRef.current = Date.now();
     const opened = await openThumbnailAt(event.target as HTMLElement);
