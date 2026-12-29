@@ -16,6 +16,20 @@ export type TabProp = {
 export type TabsProps = TabProp[];
 
 /**
+ * Study time in ms, NaN when unknown. Prefers `dateTimeKey` (YYYYMMDDHHMMSS,
+ * includes the time and parses the same in every browser) over the displayed
+ * `date`, which is localized - Date.parse('19-Dec-2026') is NaN in Safari.
+ */
+function studyTimestamp(study): number {
+  const key = study?.dateTimeKey;
+  if (typeof key === 'string' && /^\d{8}/.test(key)) {
+    const n = (from: number, to: number) => Number(key.slice(from, to) || 0);
+    return Date.UTC(n(0, 4), n(4, 6) - 1, n(6, 8), n(8, 10), n(10, 12), n(12, 14));
+  }
+  return study?.date ? Date.parse(study.date) : NaN;
+}
+
+/**
  *
  * @param {string[]} primaryStudyInstanceUIDs
  * @param {object[]} studyDisplayList
@@ -66,45 +80,43 @@ export function createStudyBrowserTabs(
   });
 
   const primaryStudiesTimestamps = primaryStudies
-    .filter(study => study.date)
-    .map(study => new Date(study.date).getTime());
+    .map(studyTimestamp)
+    .filter(timestamp => !Number.isNaN(timestamp));
 
   const recentStudies =
     primaryStudiesTimestamps.length > 0
       ? allStudies.filter(study => {
           const oldestPrimaryTimeStamp = Math.min(...primaryStudiesTimestamps);
-
-          if (!study.date) {
+          const studyTimeStamp = studyTimestamp(study);
+          if (Number.isNaN(studyTimeStamp)) {
             return false;
           }
-          const studyTimeStamp = new Date(study.date).getTime();
           return oldestPrimaryTimeStamp - studyTimeStamp < recentTimeframeMS;
         })
       : [];
 
-  // Newest first
-  const _byDate = (a, b) => {
-    const dateA = Date.parse(a);
-    const dateB = Date.parse(b);
-
-    return dateB - dateA;
+  // Newest first; studies without a usable date go last.
+  const _byDate = (studyA, studyB) => {
+    const a = studyTimestamp(studyA);
+    const b = studyTimestamp(studyB);
+    return (Number.isNaN(b) ? -Infinity : b) - (Number.isNaN(a) ? -Infinity : a) || 0;
   };
 
   const tabs = [
     {
       name: 'primary',
       label: i18n.t('StudyBrowser:Primary'),
-      studies: primaryStudies.sort((studyA, studyB) => _byDate(studyA.date, studyB.date)),
+      studies: primaryStudies.sort(_byDate),
     },
     {
       name: 'recent',
       label: i18n.t('StudyBrowser:Recent'),
-      studies: recentStudies.sort((studyA, studyB) => _byDate(studyA.date, studyB.date)),
+      studies: recentStudies.sort(_byDate),
     },
     {
       name: 'all',
       label: i18n.t('StudyBrowser:All'),
-      studies: allStudies.sort((studyA, studyB) => _byDate(studyA.date, studyB.date)),
+      studies: allStudies.sort(_byDate),
     },
   ];
 

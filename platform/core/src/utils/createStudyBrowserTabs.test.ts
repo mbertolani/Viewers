@@ -28,6 +28,47 @@ const seriesNumbersShown = (displaySets = mockDisplaySets) =>
 
 const bySeriesNumber = (a, b) => a.SeriesNumber - b.SeriesNumber;
 
+describe('createStudyBrowserTabs study order', () => {
+  const studyUIDsShown = (studies, tab = 'all') =>
+    createStudyBrowserTabs(['b'], studies, [], undefined, displaySetService)
+      .find(t => t.name === tab)
+      .studies.map(s => s.studyInstanceUid);
+
+  it('puts the newest study first, using the time to order studies of the same day', () => {
+    const studies = [
+      { studyInstanceUid: 'a', date: '19-Dec-2026 07:51', dateTimeKey: '20261219075100' },
+      { studyInstanceUid: 'b', date: '19-Dec-2026 23:26', dateTimeKey: '20261219232600' },
+      { studyInstanceUid: 'c', date: '17-Dec-2026 08:45', dateTimeKey: '20261217084500' },
+      { studyInstanceUid: 'd', date: '19-Dec-2026 10:50', dateTimeKey: '20261219105000' },
+    ];
+    expect(studyUIDsShown(studies)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('does not depend on Date.parse of the displayed date (NaN in Safari)', () => {
+    const parse = Date.parse;
+    Date.parse = () => NaN;
+    try {
+      const studies = [
+        { studyInstanceUid: 'a', date: 'x', dateTimeKey: '20260601000000' },
+        { studyInstanceUid: 'b', date: 'y', dateTimeKey: '20261219000000' },
+      ];
+      expect(studyUIDsShown(studies)).toEqual(['b', 'a']);
+      expect(studyUIDsShown(studies, 'recent')).toEqual(['b', 'a']);
+    } finally {
+      Date.parse = parse;
+    }
+  });
+
+  it('keeps studies without a date last and still orders by the displayed date without a key', () => {
+    const studies = [
+      { studyInstanceUid: 'a', date: '' },
+      { studyInstanceUid: 'c', date: '2024-01-01' },
+      { studyInstanceUid: 'b', date: '2026-12-19' },
+    ];
+    expect(studyUIDsShown(studies)).toEqual(['b', 'c', 'a']);
+  });
+});
+
 describe('createStudyBrowserTabs', () => {
   afterEach(() => {
     mockDisplaySetSort = null;

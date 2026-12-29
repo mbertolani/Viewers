@@ -185,7 +185,13 @@ function PanelStudyBrowser({
       const actuallyMappedStudies = mappedStudies.map(qidoStudy => {
         return {
           studyInstanceUid: qidoStudy.StudyInstanceUID,
-          date: formatDate(qidoStudy.StudyDate) || '',
+          // Date plus HH:mm, so several studies on the same day can be told apart.
+          date: [formatDate(qidoStudy.StudyDate), _formatStudyTime(qidoStudy.StudyTime)]
+            .filter(Boolean)
+            .join(' '),
+          // Sortable YYYYMMDDHHMMSS: the displayed date is localized and
+          // Date.parse('19-Dec-2026') is NaN in Safari.
+          dateTimeKey: _studyDateTimeKey(qidoStudy.StudyDate, qidoStudy.StudyTime),
           description: qidoStudy.StudyDescription,
           modalities: qidoStudy.ModalitiesInStudy,
           numInstances: Number(qidoStudy.NumInstances),
@@ -509,6 +515,27 @@ export default PanelStudyBrowser;
  *
  * @param {*} studies
  */
+/** DICOM TM (HHMM, HHMMSS.FFF or HH:MM:SS) as HH:mm; '' when absent. */
+function _formatStudyTime(studyTime) {
+  const digits = String(studyTime || '')
+    .split('.')[0]
+    .replace(/\D/g, '');
+  return digits.length >= 4 ? `${digits.slice(0, 2)}:${digits.slice(2, 4)}` : '';
+}
+
+/** YYYYMMDDHHMMSS from DICOM DA/TM; '' without a valid date. */
+function _studyDateTimeKey(studyDate, studyTime) {
+  const date = String(studyDate || '').replace(/\D/g, '');
+  if (date.length !== 8) {
+    return '';
+  }
+  const time = String(studyTime || '')
+    .split('.')[0]
+    .replace(/\D/g, '')
+    .slice(0, 6);
+  return date + time.padEnd(6, '0');
+}
+
 function _mapDataSourceStudies(studies) {
   return studies.map(study => {
     // TODO: Why does the data source return in this format?

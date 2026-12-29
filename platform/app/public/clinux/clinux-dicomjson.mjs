@@ -29,8 +29,46 @@ export function studyDateTimeKey({ StudyDate, StudyTime } = {}) {
   if (date.length !== 8) {
     return '';
   }
-  const time = String(StudyTime || '').split('.')[0].replace(/\D/g, '').slice(0, 6);
+  const time = String(StudyTime || '')
+    .split('.')[0]
+    .replace(/\D/g, '')
+    .slice(0, 6);
   return date + time.padEnd(6, '0');
+}
+
+/** Data DICOM (YYYYMMDD) a partir de YYYYMMDD, YYYY-MM-DD, YYYY.MM.DD ou DD/MM/YYYY. */
+export function normalizeStudyDate(value) {
+  const text = String(value ?? '').trim();
+  const brazilian = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (brazilian) {
+    const [, day, month, year] = brazilian;
+    return year + month.padStart(2, '0') + day.padStart(2, '0');
+  }
+  const digits = text.replace(/\D/g, '');
+  return digits.length >= 8 ? digits.slice(0, 8) : '';
+}
+
+/**
+ * O painel de estudos lê data, hora e descrição do nível do estudo no JSON. Quando o
+ * Clinux não os grava ali (ou grava a data em outro formato), usamos os da primeira
+ * imagem do estudo, que sempre os traz no metadata. Altera `data` e o devolve.
+ */
+export function fillStudyFields(data) {
+  data?.studies?.forEach(study => {
+    const metadata =
+      study?.series?.find(series => series?.instances?.length)?.instances[0]?.metadata || {};
+    const date = normalizeStudyDate(study.StudyDate) || normalizeStudyDate(metadata.StudyDate);
+    if (date) {
+      study.StudyDate = date;
+    }
+    if (!study.StudyTime && metadata.StudyTime) {
+      study.StudyTime = metadata.StudyTime;
+    }
+    if (!study.StudyDescription && metadata.StudyDescription) {
+      study.StudyDescription = metadata.StudyDescription;
+    }
+  });
+  return data;
 }
 
 /** UID do estudo mais novo; em empate (ou sem datas), o primeiro do JSON. */
@@ -262,11 +300,16 @@ async function withJsonProgress(jsonUrl, run) {
         return reader.cancel(reason);
       },
     });
-    return new Response(counted, {
+    const counting = new Response(counted, {
       status: response.status,
       statusText: response.statusText,
       headers: response.headers,
     });
+    // O dicomjson lê o JSON com response.json(): completamos os campos do estudo
+    // antes que ele guarde os objetos (ver fillStudyFields).
+    const parseJson = counting.json.bind(counting);
+    counting.json = async () => fillStudyFields(await parseJson());
+    return counting;
   };
 
   window.fetch = trackingFetch;
@@ -648,18 +691,23 @@ export default {
   preRegistration({ servicesManager, extensionManager }) {
     const { displaySetService, viewportGridService } = servicesManager.services;
 
-    displaySetService.subscribe(displaySetService.EVENTS.DISPLAY_SETS_ADDED, ({ displaySetsAdded }) => {
-      const added = displaySetsAdded || [];
-      // Estudo ainda não selecionado: o primário na abertura; depois, o aberto pelo histórico.
-      const first = added.find(ds => ds.StudyInstanceUID && !queuedStudies.has(ds.StudyInstanceUID));
-      added.forEach(ds => ds.StudyInstanceUID && queuedStudies.add(ds.StudyInstanceUID));
-      if (!selectedStudyUID && primaryStudyUIDs.size) {
-        selectedStudyUID = [...primaryStudyUIDs][0];
-      } else if (first && !primaryStudyUIDs.has(first.StudyInstanceUID)) {
-        selectStudy(first.StudyInstanceUID, servicesManager, extensionManager);
+    displaySetService.subscribe(
+      displaySetService.EVENTS.DISPLAY_SETS_ADDED,
+      ({ displaySetsAdded }) => {
+        const added = displaySetsAdded || [];
+        // Estudo ainda não selecionado: o primário na abertura; depois, o aberto pelo histórico.
+        const first = added.find(
+          ds => ds.StudyInstanceUID && !queuedStudies.has(ds.StudyInstanceUID)
+        );
+        added.forEach(ds => ds.StudyInstanceUID && queuedStudies.add(ds.StudyInstanceUID));
+        if (!selectedStudyUID && primaryStudyUIDs.size) {
+          selectedStudyUID = [...primaryStudyUIDs][0];
+        } else if (first && !primaryStudyUIDs.has(first.StudyInstanceUID)) {
+          selectStudy(first.StudyInstanceUID, servicesManager, extensionManager);
+        }
+        enqueueStudyImages(added, servicesManager, extensionManager);
       }
-      enqueueStudyImages(added, servicesManager, extensionManager);
-    });
+    );
 
     // Série/exame no viewport ativo mudou (clique na série, troca de viewport):
     // outro exame reinicia a pré-carga; outra série do mesmo exame só reordena a fila.
@@ -679,7 +727,10 @@ export default {
         pump(servicesManager, extensionManager);
       }
     };
-    viewportGridService.subscribe(viewportGridService.EVENTS.ACTIVE_VIEWPORT_ID_CHANGED, onViewportChange);
+    viewportGridService.subscribe(
+      viewportGridService.EVENTS.ACTIVE_VIEWPORT_ID_CHANGED,
+      onViewportChange
+    );
     viewportGridService.subscribe(viewportGridService.EVENTS.GRID_STATE_CHANGED, onViewportChange);
   },
   getDataSourcesModule: () => [

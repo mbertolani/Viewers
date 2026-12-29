@@ -141,7 +141,9 @@ function makeOhif({ studies, cornerstone }) {
         subscribe,
         getState: () => ({
           activeViewportId: 'vp',
-          viewports: new Map([['vp', { displaySetInstanceUIDs: state.active ? [state.active] : [] }]]),
+          viewports: new Map([
+            ['vp', { displaySetInstanceUIDs: state.active ? [state.active] : [] }],
+          ]),
         }),
       },
     },
@@ -176,7 +178,10 @@ const query = (search = 'url=https://exemplo/json') => new URLSearchParams(searc
 test('studyDateTimeKey ordena por data e hora (hora completada, fração descartada)', async () => {
   const { studyDateTimeKey } = await freshModule();
   assert.equal(studyDateTimeKey({ StudyDate: '20261219', StudyTime: '2326' }), '20261219232600');
-  assert.equal(studyDateTimeKey({ StudyDate: '20261219', StudyTime: '235959.123' }), '20261219235959');
+  assert.equal(
+    studyDateTimeKey({ StudyDate: '20261219', StudyTime: '235959.123' }),
+    '20261219235959'
+  );
   assert.equal(studyDateTimeKey({ StudyDate: '20261219' }), '20261219000000');
   assert.equal(studyDateTimeKey({ StudyDate: '2026-12-19', StudyTime: '07:51' }), '20261219075100');
   assert.equal(studyDateTimeKey({}), '');
@@ -185,17 +190,21 @@ test('studyDateTimeKey ordena por data e hora (hora completada, fração descart
 
 test('resolvePrimaryStudyUIDs: sem pedido na URL abre só o mais novo', async () => {
   const { resolvePrimaryStudyUIDs, studyDateTimeKey } = await freshModule();
-  const keys = new Map(
-    makeStudies().map(s => [s.StudyInstanceUID, studyDateTimeKey(s)])
-  );
+  const keys = new Map(makeStudies().map(s => [s.StudyInstanceUID, studyDateTimeKey(s)]));
   assert.deepEqual(resolvePrimaryStudyUIDs(['A', 'B', 'C', 'D'], query(), keys), ['C']);
 });
 
 test('resolvePrimaryStudyUIDs: StudyInstanceUIDs da URL tem precedência', async () => {
   const { resolvePrimaryStudyUIDs } = await freshModule();
-  const keys = new Map([['A', '20261217084500'], ['C', '20261219232600']]);
+  const keys = new Map([
+    ['A', '20261217084500'],
+    ['C', '20261219232600'],
+  ]);
   assert.deepEqual(resolvePrimaryStudyUIDs(['A', 'C'], query('StudyInstanceUIDs=A'), keys), ['A']);
-  assert.deepEqual(resolvePrimaryStudyUIDs(['A', 'C'], query('StudyInstanceUIDs=A,C'), keys), ['A', 'C']);
+  assert.deepEqual(resolvePrimaryStudyUIDs(['A', 'C'], query('StudyInstanceUIDs=A,C'), keys), [
+    'A',
+    'C',
+  ]);
   assert.deepEqual(
     resolvePrimaryStudyUIDs(['A', 'C'], query('StudyInstanceUIDs=A&StudyInstanceUIDs=C'), keys),
     ['A', 'C']
@@ -207,7 +216,16 @@ test('resolvePrimaryStudyUIDs: StudyInstanceUIDs da URL tem precedência', async
 
 test('newestStudyUID: empate ou sem datas fica com o primeiro do JSON', async () => {
   const { newestStudyUID } = await freshModule();
-  assert.equal(newestStudyUID(['A', 'B'], new Map([['A', '1'], ['B', '1']])), 'A');
+  assert.equal(
+    newestStudyUID(
+      ['A', 'B'],
+      new Map([
+        ['A', '1'],
+        ['B', '1'],
+      ])
+    ),
+    'A'
+  );
   assert.equal(newestStudyUID(['A', 'B'], new Map()), 'A');
   assert.equal(newestStudyUID(['A', 'B'], new Map([['B', '20261219000000']])), 'B');
 });
@@ -238,7 +256,9 @@ test('histórico lista todos os estudos do JSON, do mais novo ao mais antigo, co
   // Registro que o dicomjson original faz em MetadataProvider (uma entrada por instância)
   const registry = new Map(
     studies.flatMap(s =>
-      s.series.flatMap(se => se.instances.map(i => [i.imageId, { StudyInstanceUID: s.StudyInstanceUID }]))
+      s.series.flatMap(se =>
+        se.instances.map(i => [i.imageId, { StudyInstanceUID: s.StudyInstanceUID }])
+      )
     )
   );
   const { api } = await makeDataSource(studies, {
@@ -256,7 +276,10 @@ test('histórico lista todos os estudos do JSON, do mais novo ao mais antigo, co
     history.map(s => s.studyInstanceUid),
     ['C', 'D', 'B', 'A'] // 19/12 23:26, 10:50, 07:51 e 17/12
   );
-  assert.deepEqual(history.map(s => s.NumInstances), [9, 6, 3, 6]);
+  assert.deepEqual(
+    history.map(s => s.NumInstances),
+    [9, 6, 3, 6]
+  );
 });
 
 test('histórico: com PatientID de verdade no JSON, vale o mrn original', async t => {
@@ -286,7 +309,9 @@ async function setupPrefetch(options) {
   mod.default.preRegistration(ohif);
   // O estudo primário é registrado pelo getStudyInstanceUIDs do data source
   globalThis.window = { location: { href: 'http://localhost:3000/' } };
-  const api = mod.default.getDataSourcesModule()[0].createDataSource({}, ohif.servicesManager, ohif.extensionManager);
+  const api = mod.default
+    .getDataSourcesModule()[0]
+    .createDataSource({}, ohif.servicesManager, ohif.extensionManager);
   await api.initialize({ query: query() });
   api.getStudyInstanceUIDs({ params: {}, query: query() });
   return { ...cornerstone, ...ohif };
@@ -314,7 +339,10 @@ test('pré-carga: clicar numa série põe ela e as vizinhas na frente (ordem clo
   await p.run();
   // os pedidos já entregues (até 12) terminam antes; depois vem a série clicada
   const afterClick = seriesOrder(p.loaded);
-  assert.deepEqual(afterClick, ['C.s0', 'C.s1', 'C.s2'].filter(s => afterClick.includes(s)));
+  assert.deepEqual(
+    afterClick,
+    ['C.s0', 'C.s1', 'C.s2'].filter(s => afterClick.includes(s))
+  );
   assert.equal(p.loaded.length, 9);
 });
 
@@ -418,7 +446,12 @@ function makeFakeDom() {
 }
 
 /** Resposta do JSON em pedaços espaçados, para a barra aparecer (> 200 ms). */
-function slowJsonResponse({ chunks = 6, chunkBytes = 1024 * 1024, gapMs = 60, length = true } = {}) {
+function slowJsonResponse({
+  chunks = 6,
+  chunkBytes = 1024 * 1024,
+  gapMs = 60,
+  length = true,
+} = {}) {
   let sent = 0;
   const body = new ReadableStream({
     async pull(controller) {
@@ -460,9 +493,13 @@ async function setupProgress(responseOptions) {
       bytesReadByDicomJson = (await response.arrayBuffer()).byteLength;
     },
   });
-  const api = mod.default.getDataSourcesModule()[0].createDataSource({}, { services: {} }, {
-    getModuleEntry: () => original,
-  });
+  const api = mod.default.getDataSourcesModule()[0].createDataSource(
+    {},
+    { services: {} },
+    {
+      getModuleEntry: () => original,
+    }
+  );
   return {
     run: () => api.initialize({ query: query(`url=${encodeURIComponent(jsonUrl)}`) }),
     dom,
@@ -480,8 +517,13 @@ test('progresso: mostra a porcentagem, "Preparando exame…" e some ao terminar'
   });
   const p = await setupProgress();
   await p.run();
-  const labels = p.dom.texts.filter(text => text.startsWith('Carregando') || text.startsWith('Preparando'));
-  assert.ok(labels.some(text => /Carregando exame… \d+%/.test(text)), labels.join(' | '));
+  const labels = p.dom.texts.filter(
+    text => text.startsWith('Carregando') || text.startsWith('Preparando')
+  );
+  assert.ok(
+    labels.some(text => /Carregando exame… \d+%/.test(text)),
+    labels.join(' | ')
+  );
   assert.equal(labels.at(-1), 'Preparando exame…');
   assert.ok(p.dom.texts.includes('6,0 de 6,0 MB'));
   // o dicomjson leu o JSON inteiro: não há segundo download
@@ -514,4 +556,87 @@ test('progresso: carga rápida (cache) não chega a mostrar o quadro', async t =
   await p.run();
   await tick();
   assert.equal(p.dom.texts.length, 0);
+});
+
+// --- Campos do estudo no painel (data, hora, descrição) -------------------------------
+
+test('normalizeStudyDate aceita os formatos de data que o Clinux pode gravar', async () => {
+  const { normalizeStudyDate } = await freshModule();
+  assert.equal(normalizeStudyDate('20261219'), '20261219');
+  assert.equal(normalizeStudyDate('2026-12-19'), '20261219');
+  assert.equal(normalizeStudyDate('2026.12.19'), '20261219');
+  assert.equal(normalizeStudyDate('19/12/2026'), '20261219');
+  assert.equal(normalizeStudyDate('9/1/2026'), '20260109');
+  assert.equal(normalizeStudyDate(''), '');
+  assert.equal(normalizeStudyDate(undefined), '');
+});
+
+test('fillStudyFields: sem data/hora/descrição no estudo, usa os da primeira imagem', async () => {
+  const { fillStudyFields } = await freshModule();
+  const metadata = { StudyDate: '20261219', StudyTime: '232601.000', StudyDescription: 'TC TORAX' };
+  const data = {
+    studies: [
+      { StudyInstanceUID: 'X', series: [{ instances: [] }, { instances: [{ metadata }] }] },
+      // o que já vem no estudo é mantido (só a data é normalizada)
+      {
+        StudyInstanceUID: 'Y',
+        StudyDate: '17/12/2026',
+        StudyTime: '0845',
+        StudyDescription: 'RX',
+        series: [{ instances: [{ metadata }] }],
+      },
+      { StudyInstanceUID: 'Z', series: [] },
+    ],
+  };
+  assert.equal(fillStudyFields(data), data);
+  assert.deepEqual(
+    data.studies.map(({ StudyDate, StudyTime, StudyDescription }) => [
+      StudyDate,
+      StudyTime,
+      StudyDescription,
+    ]),
+    [
+      ['20261219', '232601.000', 'TC TORAX'],
+      ['20261217', '0845', 'RX'],
+      [undefined, undefined, undefined],
+    ]
+  );
+});
+
+test('initialize: o JSON lido pelo dicomjson já vem com os campos do estudo completados', async t => {
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  const mod = await freshModule();
+  const jsonUrl = 'https://exemplo/doJsonDownload?token=y';
+  const json = {
+    studies: [
+      {
+        StudyInstanceUID: 'X',
+        series: [{ instances: [{ metadata: { StudyDate: '2026-12-19', StudyTime: '1050' } }] }],
+      },
+    ],
+  };
+  globalThis.window = {
+    location: { href: 'http://localhost:3000/' },
+    fetch: async () => new Response(JSON.stringify(json), { status: 200 }),
+  };
+  globalThis.document = makeFakeDom().document;
+  let parsed;
+  const original = makeOriginalDicomJson(makeStudies(), {
+    onInitialize: async url => {
+      parsed = await (await window.fetch(url)).json();
+    },
+  });
+  const api = mod.default.getDataSourcesModule()[0].createDataSource(
+    {},
+    { services: {} },
+    {
+      getModuleEntry: () => original,
+    }
+  );
+  await api.initialize({ query: query(`url=${encodeURIComponent(jsonUrl)}`) });
+  assert.equal(parsed.studies[0].StudyDate, '20261219');
+  assert.equal(parsed.studies[0].StudyTime, '1050');
 });
