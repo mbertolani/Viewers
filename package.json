@@ -13,6 +13,7 @@
     "build:dev": "pnpm --filter @ohif/app run build:dev",
     "build:ci": "pnpm --filter @ohif/app run build:viewer:ci",
     "build:qa": "pnpm --filter @ohif/app run build:viewer:qa",
+    "build:clinux": "cross-env APP_CONFIG=config/clinux.js CACHE_BUST=true pnpm --filter @ohif/app run build:viewer",
     "clean": "pnpm -r run clean",
     "clean:deep": "pnpm -r run clean:deep",
     "plugin": "node ./scripts/ohif-plugin.mjs",

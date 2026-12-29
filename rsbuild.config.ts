@@ -34,6 +34,19 @@ const PROXY_PATH_REWRITE_FROM = process.env.PROXY_PATH_REWRITE_FROM;
 const PROXY_PATH_REWRITE_TO = process.env.PROXY_PATH_REWRITE_TO;
 const IS_COVERAGE = process.env.COVERAGE === 'true';
 const QUICK_BUILD = process.env.QUICK_BUILD === 'true';
+// Clinux: CACHE_BUST=true gives every build new asset URLs so browsers never
+// reuse a previous deploy: hashed CSS names and a `?v=<BUILD_ID>` on the
+// fixed-name files (app-config.js, init-service-worker.js). BUILD_ID can be
+// passed explicitly; otherwise it is the version plus a UTC timestamp.
+const CACHE_BUST = process.env.CACHE_BUST === 'true';
+const BUILD_ID = CACHE_BUST
+  ? process.env.BUILD_ID ||
+    `${(fs.readFileSync(path.join(__dirname, './version.txt'), 'utf8') || '').trim()}-${new Date()
+      .toISOString()
+      .replace(/\D/g, '')
+      .slice(0, 12)}`
+  : '';
+const ASSET_QUERY = BUILD_ID ? `?v=${encodeURIComponent(BUILD_ID)}` : '';
 // Which directories the React Compiler applies to, and the REACT_COMPILER=off
 // diagnostic switch, live in react-compiler.scope.cjs - shared with
 // babel.config.js, eslint.config.mjs and the coverage gate so they cannot drift.
@@ -386,7 +399,12 @@ export default defineConfig(({ env }) => {
                 : '[name].bundle.[contenthash:8].js'
           : pathData => (pathData.chunk?.name === 'index' ? 'app.js' : '[name].js'),
         css: isProd
-          ? pathData => (pathData.chunk?.name === 'index' ? 'app.bundle.css' : '[name].bundle.css')
+          ? pathData => {
+              const hash = CACHE_BUST ? '.[contenthash:8]' : '';
+              return pathData.chunk?.name === 'index'
+                ? `app.bundle${hash}.css`
+                : `[name].bundle${hash}.css`;
+            }
           : pathData => (pathData.chunk?.name === 'index' ? 'app.css' : '[name].css'),
       },
       // JS/CSS are minified in prod by default. HTML is not: rsbuild 1.x
@@ -442,6 +460,7 @@ export default defineConfig(({ env }) => {
       template: path.resolve(PUBLIC_DIR, `html-templates/${HTML_TEMPLATE}`),
       templateParameters: {
         PUBLIC_URL,
+        ASSET_QUERY,
       },
     },
     server: {

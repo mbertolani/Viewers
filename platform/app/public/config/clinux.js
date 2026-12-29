@@ -13,6 +13,18 @@
 // Interface mobile (Genesis): `?mobile=1|true` força, `?mobile=0|false` desliga;
 // sem o parâmetro, detecta o aparelho. Mesma regra de
 // extensions/clinux-mobile/src/utils/isMobile.ts — mantenha as duas iguais.
+// Build gerado com CACHE_BUST=true: o index.html carrega este arquivo como
+// app-config.js?v=<BUILD_ID>. Repassamos o mesmo ?v= aos arquivos da Clinux,
+// que têm nome fixo, para o navegador não reaproveitar a versão anterior.
+const clinuxAssetQuery = (function () {
+  try {
+    const v = new URL(document.currentScript.src).searchParams.get('v');
+    return v ? '?v=' + encodeURIComponent(v) : '';
+  } catch (e) {
+    return '';
+  }
+})();
+
 const clinuxIsMobile = (function () {
   try {
     const param = (new URLSearchParams(window.location.search).get('mobile') || '').toLowerCase();
@@ -47,7 +59,7 @@ window.config = {
           href: '/',
         },
         React.createElement('img', {
-          src: '/clinux/genesis.png',
+          src: '/clinux/genesis.png' + clinuxAssetQuery,
           alt: 'Genesis',
           className: 'h-8 w-auto',
         })
@@ -75,7 +87,7 @@ window.config = {
   extensions: [
     {
       packageName: 'clinux-dicomjson',
-      importPath: '/clinux/clinux-dicomjson.mjs',
+      importPath: '/clinux/clinux-dicomjson.mjs' + clinuxAssetQuery,
     },
   ],
   modes: [],

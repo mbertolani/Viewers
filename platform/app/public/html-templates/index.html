@@ -195,13 +195,13 @@
       rel="preload"
       as="script"
       type="text/javascript"
-      src="<%= PUBLIC_URL %>app-config.js"
+      src="<%= PUBLIC_URL %>app-config.js<%= ASSET_QUERY %>"
     ></script>
     <script
       rel="preload"
       as="script"
       type="module"
-      src="<%= PUBLIC_URL %>init-service-worker.js"
+      src="<%= PUBLIC_URL %>init-service-worker.js<%= ASSET_QUERY %>"
     ></script>
 
     <title>DicomVix Viewer</title>
